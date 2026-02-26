@@ -143,6 +143,11 @@ fn run_pr(args: &[String], verbose: u8, ultra_compact: bool) -> Result<()> {
 }
 
 fn list_prs(args: &[String], _verbose: u8, ultra_compact: bool) -> Result<()> {
+    // If user provides --json or --jq, pass through to gh directly
+    if user_requested_custom_json(args) {
+        return run_passthrough_with_extra("gh", &["pr", "list"], args);
+    }
+
     let timer = tracking::TimedExecution::start();
 
     let mut cmd = Command::new("gh");
@@ -538,6 +543,11 @@ fn run_issue(args: &[String], verbose: u8, ultra_compact: bool) -> Result<()> {
 }
 
 fn list_issues(args: &[String], _verbose: u8, ultra_compact: bool) -> Result<()> {
+    // If user provides --json or --jq, pass through to gh directly
+    if user_requested_custom_json(args) {
+        return run_passthrough_with_extra("gh", &["issue", "list"], args);
+    }
+
     let timer = tracking::TimedExecution::start();
 
     let mut cmd = Command::new("gh");
@@ -793,6 +803,19 @@ fn should_passthrough_run_view(extra_args: &[String]) -> bool {
     extra_args
         .iter()
         .any(|a| a == "--log-failed" || a == "--log" || a == "--json")
+}
+
+/// Check if user-supplied args contain --json or --jq, meaning
+/// the user wants custom JSON output that RTK should not override.
+fn user_requested_custom_json(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| a == "--json" || a == "--jq" || a == "-q")
+}
+
+/// Check if gh api args should bypass filtering.
+/// When --jq is used, the user is piping/filtering JSON themselves.
+fn should_passthrough_api(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--jq" || a == "-q")
 }
 
 fn view_run(args: &[String], _verbose: u8) -> Result<()> {
@@ -1121,6 +1144,11 @@ fn pr_action(action: &str, args: &[String], _verbose: u8) -> Result<()> {
 }
 
 fn run_api(args: &[String], _verbose: u8) -> Result<()> {
+    // If user provides --jq/-q, pass through to gh directly (don't convert to schema)
+    if should_passthrough_api(args) {
+        return run_passthrough_with_extra("gh", &["api"], args);
+    }
+
     let timer = tracking::TimedExecution::start();
 
     let mut cmd = Command::new("gh");
@@ -1454,5 +1482,74 @@ ___
         assert!(result.contains("## Changes"));
         assert!(result.contains("## Test Plan"));
         assert!(result.contains("Filter HTML comments"));
+    }
+
+    // --- user_requested_custom_json tests ---
+
+    #[test]
+    fn test_user_requested_custom_json_with_json_flag() {
+        assert!(user_requested_custom_json(&[
+            "--json".into(),
+            "number,title".into()
+        ]));
+    }
+
+    #[test]
+    fn test_user_requested_custom_json_with_jq_flag() {
+        assert!(user_requested_custom_json(&[
+            "--jq".into(),
+            ".[] | .title".into()
+        ]));
+    }
+
+    #[test]
+    fn test_user_requested_custom_json_with_q_flag() {
+        assert!(user_requested_custom_json(&[
+            "-q".into(),
+            ".[] | .title".into()
+        ]));
+    }
+
+    #[test]
+    fn test_user_requested_custom_json_no_json_flags() {
+        assert!(!user_requested_custom_json(&[
+            "--state".into(),
+            "open".into()
+        ]));
+    }
+
+    #[test]
+    fn test_user_requested_custom_json_empty() {
+        assert!(!user_requested_custom_json(&[]));
+    }
+
+    // --- should_passthrough_api tests ---
+
+    #[test]
+    fn test_should_passthrough_api_with_jq() {
+        assert!(should_passthrough_api(&[
+            "/repos/foo/bar".into(),
+            "--jq".into(),
+            ".[].name".into()
+        ]));
+    }
+
+    #[test]
+    fn test_should_passthrough_api_with_q() {
+        assert!(should_passthrough_api(&[
+            "/repos/foo/bar".into(),
+            "-q".into(),
+            ".[].name".into()
+        ]));
+    }
+
+    #[test]
+    fn test_should_passthrough_api_without_jq() {
+        assert!(!should_passthrough_api(&["/repos/foo/bar".into()]));
+    }
+
+    #[test]
+    fn test_should_passthrough_api_empty() {
+        assert!(!should_passthrough_api(&[]));
     }
 }

@@ -852,6 +852,13 @@ enum GoCommands {
     Other(Vec<OsString>),
 }
 
+/// Reverse zsh history-expansion escaping where `!` gets escaped to `\!`.
+/// This happens when arguments pass through shell double-quoting before
+/// reaching rtk proxy (e.g., via Claude Code hooks).
+fn unescape_shell_escapes(s: &str) -> String {
+    s.replace("\\!", "!")
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -1445,7 +1452,7 @@ fn main() -> Result<()> {
             let cmd_name = args[0].to_string_lossy();
             let cmd_args: Vec<String> = args[1..]
                 .iter()
-                .map(|s| s.to_string_lossy().into_owned())
+                .map(|s| unescape_shell_escapes(&s.to_string_lossy()))
                 .collect();
 
             if cli.verbose > 0 {
@@ -1545,5 +1552,36 @@ mod tests {
             }
             _ => panic!("Expected Git Commit command"),
         }
+    }
+
+    #[test]
+    fn test_unescape_shell_escapes_basic() {
+        assert_eq!(unescape_shell_escapes("hello"), "hello");
+    }
+
+    #[test]
+    fn test_unescape_shell_escapes_exclamation() {
+        assert_eq!(unescape_shell_escapes("\\!"), "!");
+    }
+
+    #[test]
+    fn test_unescape_shell_escapes_jq_expression() {
+        assert_eq!(
+            unescape_shell_escapes("select(.state \\!= \"open\")"),
+            "select(.state != \"open\")"
+        );
+    }
+
+    #[test]
+    fn test_unescape_shell_escapes_multiple() {
+        assert_eq!(unescape_shell_escapes("\\!foo\\!bar\\!"), "!foo!bar!");
+    }
+
+    #[test]
+    fn test_unescape_shell_escapes_no_change() {
+        assert_eq!(
+            unescape_shell_escapes("normal args here"),
+            "normal args here"
+        );
     }
 }
